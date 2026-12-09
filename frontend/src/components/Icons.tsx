@@ -1,0 +1,21 @@
+const P = (d: string) => () => <svg viewBox="0 0 24 24" width="1.15em" height="1.15em" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={d} /></svg>
+export const IHome = P('M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z')
+export const IHistory = P('M3 12a9 9 0 1 0 3-6.7L3 8m0-5v5h5m4-1v5l3 2')
+export const IBook = P('M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2zm0 0v16m4-14h8')
+export const ISettings = P('M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm7.4-3a7.4 7.4 0 0 0-.1-1.2l2-1.6-2-3.4-2.4 1a7.5 7.5 0 0 0-2-1.2L14.5 3h-5l-.4 2.6a7.5 7.5 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.6a7.4 7.4 0 0 0 0 2.4l-2 1.6 2 3.4 2.4-1a7.5 7.5 0 0 0 2 1.2l.4 2.6h5l.4-2.6a7.5 7.5 0 0 0 2-1.2l2.4 1 2-3.4-2-1.6c.1-.4.1-.8.1-1.2z')
+export const IMic = P('M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zm7 9a7 7 0 0 1-14 0m7 7v3')
+export const IScript = P('M7 3h8l4 4v14H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm7 0v5h5M9 13h6m-6 4h6')
+export const ITopic = P('M21 12a8 8 0 0 1-11.8 7L3 21l2-5.6A8 8 0 1 1 21 12z')
+export const IQA = P('M9.1 9a3 3 0 1 1 4.1 2.8c-.7.3-1.2.9-1.2 1.7V14m0 4h.01M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z')
+export const IArrow = P('M5 12h14m-6-6 6 6-6 6')
+export const IBack = P('M19 12H5m6 6-6-6 6-6')
+export const IPlay = () => <svg viewBox="0 0 24 24" width="1.15em" height="1.15em" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15a1 1 0 0 0 1.5.86l12-7.5a1 1 0 0 0 0-1.72l-12-7.5A1 1 0 0 0 7 4.5z" /></svg>
+export const IPause = () => <svg viewBox="0 0 24 24" width="1.15em" height="1.15em" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1.2" /><rect x="14" y="4" width="4" height="16" rx="1.2" /></svg>
+export const IX = P('M18 6 6 18M6 6l12 12')
+export const ISpark = P('M12 3l1.9 5.6L19.5 10l-5.6 1.9L12 17.5l-1.9-5.6L4.5 10l5.6-1.4zM19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z')
+export const ITrash = P('M4 7h16M10 11v6m4-6v6M6 7l1 13h10l1-13M9 7V4h6v3')
+export const IRedo = P('M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7')
+export const IShare = P('M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7M16 6l-4-4-4 4m4-4v14')
+export const ISkip = P('M5 4l10 8-10 8zM19 5v14')
+export const IVolume = P('M11 5 6 9H2v6h4l5 4zm4.5 3.5a5 5 0 0 1 0 7m3-10a9 9 0 0 1 0 13')
+export const IFlame = P('M12 22c4 0 7-2.7 7-7 0-4-3-6.5-4-10-2 2-2.5 4-2.5 5.5C11 9 10 7.5 10 5c-3 2.2-5 5.5-5 10 0 4.3 3 7 7 7z')
