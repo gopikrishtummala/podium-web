@@ -23,7 +23,14 @@ export function App() {
   const s = useSettings()
 
   useEffect(() => {
-    api.config().then(c => configCell.set(c)).catch(() => {})
+    try {
+      const cached = localStorage.getItem('podium.config.v2')
+      if (cached && !configCell.get()) configCell.set(JSON.parse(cached))
+    } catch {}
+    api.config().then(c => {
+      configCell.set(c)
+      try { localStorage.setItem('podium.config.v2', JSON.stringify(c)) } catch {}
+    }).catch(() => {})
     refreshSessions()
   }, [])
 

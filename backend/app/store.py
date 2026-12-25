@@ -93,14 +93,23 @@ def load_session(uid: str, sid: str) -> dict | None:
 
 
 def list_sessions(uid: str) -> list[dict]:
-    out = []
-    for key in store.list(f"users/{uid}/sessions/"):
-        if not key.endswith(".json"):
-            continue
-        raw = store.get(key)
-        if raw:
+    from concurrent.futures import ThreadPoolExecutor
+    keys = [k for k in store.list(f"users/{uid}/sessions/") if k.endswith(".json")]
+    if not keys:
+        return []
+
+    def _read(k: str):
+        raw = store.get(k)
+        if not raw:
+            return None
+        try:
             d = json.loads(raw)
-            out.append(d.get("summary", {}) | {"id": d["id"], "created_at_ms": d["created_at_ms"]})
+            return d.get("summary", {}) | {"id": d["id"], "created_at_ms": d["created_at_ms"]}
+        except Exception:
+            return None
+
+    with ThreadPoolExecutor(max_workers=min(8, len(keys))) as pool:
+        out = [r for r in pool.map(_read, keys) if r is not None]
     return sorted(out, key=lambda s: -s["created_at_ms"])
 
 
@@ -109,6 +118,18 @@ def delete_session(uid: str, sid: str) -> None:
     if d and d.get("audio_key"):
         store.delete(d["audio_key"])
     store.delete(f"users/{uid}/sessions/{sid}.json")
+
+
+def delete_all_sessions(uid: str) -> int:
+    """Deletes all session JSONs and audio files for [uid]. Returns count deleted."""
+    deleted = 0
+    for key in store.list(f"users/{uid}/sessions/"):
+        if key.endswith(".json"):
+            store.delete(key)
+            deleted += 1
+    for key in store.list(f"users/{uid}/audio/"):
+        store.delete(key)
+    return deleted
 
 
 def used_today(uid: str, day: str, kind: str = "ai") -> int:
@@ -121,3 +142,35 @@ def increment(uid: str, day: str, kind: str = "ai") -> None:
     d = json.loads(raw) if raw else {}
     d[kind] = d.get(kind, 0) + 1
     store.put(f"users/{uid}/usage/{day}.json", json.dumps(d).encode(), "application/json")
+
+
+# ---- Server-paid AI spend, per calendar month (UTC). Read-modify-write: with a handful of users
+# a lost update costs a fraction of a cent, so no locking.
+def ai_spend(month: str) -> float:
+    raw = store.get(f"usage/ai-spend/{month}.json")
+    return float(json.loads(raw).get("usd", 0.0)) if raw else 0.0
+
+
+def add_ai_spend(month: str, usd: float, calls: int = 1) -> float:
+    raw = store.get(f"usage/ai-spend/{month}.json")
+    d = json.loads(raw) if raw else {}
+    d["usd"] = round(float(d.get("usd", 0.0)) + usd, 6)
+    d["calls"] = int(d.get("calls", 0)) + calls
+    store.put(f"usage/ai-spend/{month}.json", json.dumps(d).encode(), "application/json")
+    return d["usd"]
+
+
+def get_cache(kind: str, key_hash: str) -> dict | None:
+    if not re.fullmatch(r"[0-9a-f]{32,64}", key_hash or ""):
+        return None
+    raw = store.get(f"cache/{kind}/{key_hash}.json")
+    try:
+        return json.loads(raw) if raw else None
+    except Exception:
+        return None
+
+
+def put_cache(kind: str, key_hash: str, doc: dict) -> None:
+    if not re.fullmatch(r"[0-9a-f]{32,64}", key_hash or ""):
+        return
+    store.put(f"cache/{kind}/{key_hash}.json", json.dumps(doc, separators=(",", ":")).encode(), "application/json")

@@ -1,4 +1,4 @@
-import type { AiCoaching, AppConfig, Report, Summary } from './types'
+import type { AiCoaching, AiScript, AppConfig, Report, Summary } from './types'
 import { aiEnabled, geminiKeyCell } from './store'
 
 const KEY = 'podium.uid'
@@ -42,10 +42,14 @@ export const api = {
   config: () => req<AppConfig>('/api/config'),
   sessions: () => req<Summary[]>('/api/sessions'),
   session: (id: string, low: number, high: number) => req<Report>(`/api/sessions/${id}?low=${low}&high=${high}`),
+  rename: (id: string, title: string) => req<{ ok: boolean; title: string }>(`/api/sessions/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title }) }),
   remove: (id: string) => req<{ ok: boolean }>(`/api/sessions/${id}`, { method: 'DELETE' }),
+  removeAll: () => req<{ ok: boolean; deleted: number }>('/api/sessions', { method: 'DELETE' }),
   audioUrl: (id: string) => `/api/sessions/${id}/audio?u=${encodeURIComponent(uid())}`,
   coach: (id: string, body: { tone: string; recent_focus: string[]; low: number; high: number }) =>
     req<AiCoaching>(`/api/sessions/${id}/coach`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+  rewriteScript: (id: string, body: { tone: string; low: number; high: number }) =>
+    req<AiScript>(`/api/sessions/${id}/script`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
   checkAi: (key?: string) => req<{ ok: boolean; model: string; source: 'user' | 'server' }>('/api/ai/check', { method: 'POST', headers: key ? { 'X-Gemini-Key': key } : {} }),
   create: (form: FormData) => req<Report>('/api/sessions', { method: 'POST', body: form }),
 }

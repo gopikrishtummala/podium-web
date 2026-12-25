@@ -2,7 +2,7 @@ import { useMemo, useState } from 'preact/hooks'
 import { IArrow, IBack, IMic, IX } from '../components/Icons'
 import { api } from '../lib/api'
 import { navigate } from '../lib/router'
-import { configCell, recentScripts, rememberScript, setSetup, toast } from '../lib/store'
+import { configCell, recentScripts, rememberScript, sessionsCell, setSetup, toast, useAiReady } from '../lib/store'
 import { setSettings, useSettings } from '../lib/settings'
 import { refreshSessions } from '../App'
 import type { Mode } from '../lib/types'
@@ -12,21 +12,57 @@ const PREPS = [0, 15, 30, 60]
 
 export function Setup({ mode }: { mode: Mode }) {
   const cfg = configCell.use()!
+  const sessions = sessionsCell.use()
+  const aiReady = useAiReady()
   const s = useSettings()
   const pack = cfg.packs[s.lastPack] ?? cfg.packs.executive
+  const activeTrackId = pack.tracks
+    ? (pack.tracks[s.lastInterviewTrack] ? s.lastInterviewTrack : (pack.default_track || Object.keys(pack.tracks)[0]))
+    : undefined
+  const activeTrack = activeTrackId && pack.tracks ? pack.tracks[activeTrackId] : undefined
+  const activeTopics = activeTrack ? activeTrack.topics : pack.topics
+  const activeQuestions = activeTrack ? activeTrack.questions : pack.questions
+  const activeRubric = activeTrack ? activeTrack.rubric : pack.rubric
+  const audiences = pack.audiences ?? []
+  const activeAudience = audiences.length
+    ? (audiences.includes(s.lastAudience) ? s.lastAudience : audiences[0])
+    : undefined
+
   const [title, setTitle] = useState('')
   const [script, setScript] = useState('')
   const [topicIdx, setTopicIdx] = useState<number | null>(0)
   const [custom, setCustom] = useState('')
-  const [questions, setQuestions] = useState<string[]>(pack.questions)
-  const [target, setTarget] = useState(120)
+  const [questions, setQuestions] = useState<string[]>(activeQuestions)
+  const [target, setTarget] = useState(pack.default_target_s ?? 120)
   const [prep, setPrep] = useState(15)
   const [readAloud, setReadAloud] = useState(true)
   const [typed, setTyped] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [loadingSess, setLoadingSess] = useState<string | null>(null)
+
+  async function loadFromSession(id: string, fallbackTitle: string) {
+    setLoadingSess(id)
+    try {
+      const rep = await api.session(id, s.targetLow, s.targetHigh)
+      if (rep.ai_script?.script) {
+        setScript(rep.ai_script.script)
+        setTitle(rep.ai_script.title || `${fallbackTitle} (AI polish)`)
+        toast('Loaded AI polished script.')
+      } else if (aiReady) {
+        const sc = await api.rewriteScript(id, { tone: s.aiTone, low: s.targetLow, high: s.targetHigh })
+        setScript(sc.script)
+        setTitle(sc.title || `${fallbackTitle} (AI polish)`)
+        toast('Generated AI polished script from your session.')
+      } else {
+        setScript(rep.transcript)
+        setTitle(fallbackTitle)
+        toast('Loaded session transcript.')
+      }
+    } catch (e: any) { toast(e.message) } finally { setLoadingSess(null) }
+  }
 
   const words = useMemo(() => script.trim().split(/\s+/).filter(Boolean).length, [script])
-  const topic = topicIdx != null ? pack.topics[topicIdx] : null
+  const topic = topicIdx != null ? activeTopics[topicIdx] : null
   const prompt = topicIdx == null ? custom.trim() : topic?.prompt ?? ''
 
   function start() {
@@ -34,14 +70,15 @@ export function Setup({ mode }: { mode: Mode }) {
     if (mode === 'script') {
       if (words < 8) { toast('Paste a script of at least a couple of sentences.'); return }
       rememberScript(title, script)
-      setup = { mode, pack: s.lastPack, title: title || 'Script read', script, targetSeconds: Math.round((words / 140) * 60), prepSeconds: 0, readQuestionsAloud: false }
+      setup = { mode, pack: s.lastPack, subtrack: activeTrackId, audience: activeAudience, title: title || 'Script read', script, targetSeconds: Math.round((words / 140) * 60), prepSeconds: 0, readQuestionsAloud: false }
     } else if (mode === 'topic') {
       if (!prompt) { toast('Pick a topic or write your own prompt.'); return }
-      setup = { mode, pack: s.lastPack, title: topicIdx == null ? (custom.slice(0, 60) || 'Custom topic') : topic!.title, topic: prompt, targetSeconds: target, prepSeconds: prep, readQuestionsAloud: false }
+      setup = { mode, pack: s.lastPack, subtrack: activeTrackId, audience: activeAudience, title: topicIdx == null ? (custom.slice(0, 60) || 'Custom topic') : topic!.title, topic: prompt, targetSeconds: target, prepSeconds: prep, readQuestionsAloud: false }
     } else {
       const qs = questions.map(q => q.trim()).filter(Boolean)
       if (!qs.length) { toast('Add at least one question.'); return }
-      setup = { mode, pack: s.lastPack, title: `Q&A · ${pack.label}`, questions: qs, targetSeconds: target, prepSeconds: 0, readQuestionsAloud: readAloud }
+      const qaTitle = activeTrack ? `Q&A · ${activeTrack.label}` : `Q&A · ${pack.label}`
+      setup = { mode, pack: s.lastPack, subtrack: activeTrackId, audience: activeAudience, title: qaTitle, questions: qs, targetSeconds: target, prepSeconds: 0, readQuestionsAloud: readAloud }
     }
     setSetup(setup)
     navigate('/record')
@@ -52,7 +89,8 @@ export function Setup({ mode }: { mode: Mode }) {
     setBusy(true)
     const f = new FormData()
     f.set('meta', JSON.stringify({
-      mode, pack: s.lastPack, title: mode === 'topic' ? (topic?.title ?? 'Custom topic') : `Q&A · ${pack.label}`,
+      mode, pack: s.lastPack, subtrack: activeTrackId ?? null, audience: activeAudience ?? null,
+      title: mode === 'topic' ? (topic?.title ?? 'Custom topic') : (activeTrack ? `Q&A · ${activeTrack.label}` : `Q&A · ${pack.label}`),
       topic: mode === 'topic' ? prompt : null, questions: mode === 'qa' ? questions : [], target_low: s.targetLow, target_high: s.targetHigh,
     }))
     f.set('typed_text', typed)
@@ -70,7 +108,8 @@ export function Setup({ mode }: { mode: Mode }) {
     file.text().then(t => { setScript(t.replace(/\r/g, '').trim()); if (!title) setTitle(file.name.replace(/\.[^.]+$/, '')) })
   }
 
-  const heading = cfg.modes[mode]
+  const heading = pack.mode_cards?.[mode] ?? cfg.modes[mode]
+  const sampleScripts = pack.scripts?.length ? pack.scripts : [{ title: 'Onboarding delay update', text: cfg.sample_script }]
   return (
     <div class="page" style={{ maxWidth: 860 }}>
       <a class="btn ghost sm" href="/" style={{ marginLeft: -12 }}><IBack />Back</a>
@@ -83,18 +122,109 @@ export function Setup({ mode }: { mode: Mode }) {
         </div>
         <div class="seg" role="group" aria-label="Pack">
           {Object.entries(cfg.packs).map(([id, p]) => (
-            <button aria-pressed={id === s.lastPack} onClick={() => { setSettings({ lastPack: id }); setQuestions(p.questions); setTopicIdx(0) }} title={p.who}>{p.label.split(' ')[0]}</button>
+            <button aria-pressed={id === s.lastPack} onClick={() => {
+              const nextQs = p.tracks
+                ? (p.tracks[s.lastInterviewTrack]?.questions ?? p.tracks[p.default_track || 'behavioral']?.questions ?? p.questions)
+                : p.questions
+              setSettings({ lastPack: id }); setQuestions(nextQs); setTopicIdx(0)
+              setTarget(p.default_target_s ?? 120)
+            }} title={p.who}>{p.label.split(' ')[0]}</button>
           ))}
         </div>
       </div>
+
+      {s.lastPack === 'interview' && pack.tracks && (
+        <div class="card stack" style={{ '--gap': '10px', marginBottom: 18, borderColor: 'var(--accent)' }}>
+          <div class="row between">
+            <span class="eyebrow">Interview track</span>
+            <span class="tiny muted">{activeRubric.join(' · ')}</span>
+          </div>
+          <div class="row" style={{ '--gap': '8px' }}>
+            {Object.entries(pack.tracks).map(([tid, tr]) => (
+              <button class="chip" aria-pressed={tid === activeTrackId} onClick={() => {
+                setSettings({ lastInterviewTrack: tid })
+                setQuestions(tr.questions)
+                setTopicIdx(0)
+              }}>{tr.label}</button>
+            ))}
+          </div>
+          {activeTrack && <p class="small muted">{activeTrack.blurb}</p>}
+        </div>
+      )}
+
+      {s.lastPack === 'executive' && (
+        <div class="card stack" style={{ '--gap': '10px', marginBottom: 18, borderColor: 'var(--accent)' }}>
+          <div class="row between">
+            <span class="eyebrow">BLUF · Executive brief</span>
+            <span class="tiny muted">{activeRubric.join(' · ')}</span>
+          </div>
+          <div class="row" style={{ '--gap': '8px' }}>
+            <span class="tiny muted">Audience:</span>
+            {audiences.map(a => (
+              <button class="chip" aria-pressed={a === activeAudience} onClick={() => setSettings({ lastAudience: a })}>{a}</button>
+            ))}
+          </div>
+          {pack.prep_checklist && (
+            <div class="row" style={{ '--gap': '6px' }}>
+              {pack.prep_checklist.map(c => <span class="chip" style={{ cursor: 'default' }}>{c}</span>)}
+            </div>
+          )}
+        </div>
+      )}
+
+      {s.lastPack === 'clear_speech' && (
+        <div class="card stack" style={{ '--gap': '10px', marginBottom: 18, borderColor: 'var(--accent)' }}>
+          <div class="row between">
+            <span class="eyebrow">Clear speech focus · {pack.target_band?.low ?? 115}–{pack.target_band?.high ?? 145} wpm</span>
+            <div class="row" style={{ '--gap': '6px' }}>
+              <a class="btn sm ghost" href="/learn/melody">Anchor drop</a>
+              <a class="btn sm ghost" href="/learn/emphasis">Key words</a>
+            </div>
+          </div>
+          {pack.prep_checklist && (
+            <div class="row" style={{ '--gap': '6px' }}>
+              {pack.prep_checklist.map(c => <span class="chip" style={{ cursor: 'default' }}>{c}</span>)}
+            </div>
+          )}
+        </div>
+      )}
+
+      {(s.lastPack === 'explain' || s.lastPack === 'presentations') && pack.prep_checklist && (
+        <div class="card stack" style={{ '--gap': '8px', marginBottom: 18 }}>
+          <span class="eyebrow">Checklist</span>
+          <div class="row" style={{ '--gap': '6px' }}>
+            {pack.prep_checklist.map(c => <span class="chip" style={{ cursor: 'default' }}>{c}</span>)}
+          </div>
+        </div>
+      )}
 
       {mode === 'script' && (
         <div class="stack">
           <div class="field"><label for="t">Title</label><input id="t" class="input" placeholder="e.g. Monday status update" value={title} onInput={e => setTitle((e.target as HTMLInputElement).value)} /></div>
           <div class="field">
+            <span class="label">Sample scripts for {pack.label}</span>
+            <div class="row" style={{ '--gap': '8px' }}>
+              {sampleScripts.map(sc => (
+                <button class="chip" aria-pressed={title === sc.title && script === sc.text} onClick={() => { setScript(sc.text); setTitle(sc.title) }}>{sc.title}</button>
+              ))}
+            </div>
+          </div>
+          {(sessions ?? []).length > 0 && (
+            <div class="field">
+              <span class="label">From your past sessions (AI polished)</span>
+              <div class="row" style={{ '--gap': '8px' }}>
+                {(sessions ?? []).slice(0, 6).map(sess => (
+                  <button class="chip" disabled={loadingSess != null} onClick={() => loadFromSession(sess.id, sess.title)}>
+                    {loadingSess === sess.id ? 'Polishing…' : sess.title.slice(0, 34)}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          <div class="field">
             <div class="row between"><label for="sc">Your script</label>
               <div class="row" style={{ '--gap': '6px' }}>
-                <button class="btn sm ghost" onClick={() => { setScript(cfg.sample_script); setTitle('Onboarding delay update') }}>Use sample</button>
+                <button class="btn sm ghost" onClick={() => { setScript(sampleScripts[0].text); setTitle(sampleScripts[0].title) }}>Use sample</button>
                 <label class="btn sm ghost" style={{ cursor: 'pointer' }}>Import .txt<input type="file" accept=".txt,.md,text/plain" hidden onChange={importFile} /></label>
               </div>
             </div>
@@ -117,7 +247,7 @@ export function Setup({ mode }: { mode: Mode }) {
       {mode === 'topic' && (
         <div class="stack">
           <div class="grid auto" style={{ '--min': '230px', '--gap': '10px' }}>
-            {pack.topics.map((t, i) => (
+            {activeTopics.map((t, i) => (
               <button class={`pick ${topicIdx === i ? 'right' : ''}`} style={topicIdx === i ? { borderColor: 'var(--accent)', background: 'var(--accent-soft)' } : {}} aria-pressed={topicIdx === i} onClick={() => setTopicIdx(i)}>
                 <div style={{ fontWeight: 650 }}>{t.title}</div>
                 <div class="small muted">{t.prompt}</div>
@@ -129,7 +259,7 @@ export function Setup({ mode }: { mode: Mode }) {
             </button>
           </div>
           {topicIdx == null && <textarea class="input" rows={3} placeholder="e.g. Explain why we're moving to a four-day release cycle." value={custom} onInput={e => setCustom((e.target as HTMLTextAreaElement).value)} aria-label="Your prompt" />}
-          <Lengths target={target} setTarget={setTarget} />
+          <Lengths target={target} setTarget={setTarget} options={s.lastPack === 'executive' ? [30, 60, 90, 120] : LENGTHS} />
           <div class="field"><span class="label">Prep time</span>
             <div class="seg" role="group" aria-label="Prep time">{PREPS.map(p => <button aria-pressed={prep === p} onClick={() => setPrep(p)}>{p ? `${p}s` : 'None'}</button>)}</div>
           </div>

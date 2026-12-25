@@ -125,17 +125,25 @@ def place_words(segments: list[dict], voiced: list[tuple[int, int]], duration_ms
 
     Segment times from an LLM are approximate, so words are spread over the *voiced* audio inside
     each segment (weighted by word length), which puts real silences between words where the
-    VAD heard them. Falls back to an even spread when a segment has no voiced audio.
+    VAD heard them. Falls back to an even spread when a segment has no voiced audio, and never
+    cascades cumulative drift past segment ends or duration_ms.
     """
+    clean_segs = [seg for seg in segments if seg.get("text", "").split()]
     out: list[tuple[str, int, int]] = []
-    for seg in segments:
+    last_end = 0
+    for idx, seg in enumerate(clean_segs):
         words = seg["text"].split()
-        if not words:
-            continue
-        s = max(0, int(seg.get("start_ms", 0)))
-        e = min(duration_ms, int(seg.get("end_ms", s))) if duration_ms else int(seg.get("end_ms", s))
+        s = max(last_end, int(seg.get("start_ms", 0)))
+        if duration_ms:
+            s = min(s, max(duration_ms - 1, 0))
+        next_s = int(clean_segs[idx + 1].get("start_ms", duration_ms or 0)) if idx + 1 < len(clean_segs) else duration_ms
+        raw_e = int(seg.get("end_ms", s))
+        e = min(duration_ms, raw_e) if duration_ms else raw_e
         if e <= s:
-            e = s + 350 * len(words)
+            cap = next_s if next_s > s else (duration_ms if duration_ms > s else s + 350 * len(words))
+            e = min(cap, s + 350 * len(words))
+        if e <= s:
+            e = s + len(words)
         clip = [(max(a, s), min(b, e)) for a, b in voiced if b > s and a < e]
         clip = [(a, b) for a, b in clip if b - a > 0]
         if not clip:
@@ -143,7 +151,6 @@ def place_words(segments: list[dict], voiced: list[tuple[int, int]], duration_ms
         total = sum(b - a for a, b in clip)
         weights = [max(len(w.strip(".,!?;:\"'")), 2) + 1 for w in words]
         wsum = sum(weights)
-        # Map cumulative "speech time" positions back onto the clipped voiced timeline.
 
         def at(pos: float) -> int:
             acc = 0.0
@@ -153,18 +160,56 @@ def place_words(segments: list[dict], voiced: list[tuple[int, int]], duration_ms
                     return int(a + (pos - acc))
                 acc += d
             return clip[-1][1]
+
         acc_w = 0
+        seg_last = s
         for w, wt in zip(words, weights):
             p0 = total * acc_w / wsum
             acc_w += wt
             p1 = total * acc_w / wsum
-            out.append((w, at(p0), max(at(p1), at(p0) + 40)))
-    # Keep words monotonic.
-    fixed: list[tuple[str, int, int]] = []
-    last = 0
-    for w, a, b in out:
-        a = max(a, last)
-        b = max(b, a + 40)
-        fixed.append((w, a, b))
-        last = b
-    return fixed
+            a = max(seg_last, at(p0))
+            b = max(a + 1, min(e, at(p1))) if a < e else a
+            out.append((w, a, b))
+            seg_last = b
+        last_end = max(last_end, seg_last)
+    return out
+
+
+def split_chunks(
+    y: np.ndarray,
+    pauses: list[tuple[int, int]],
+    duration_ms: int,
+    target_ms: int = 25000,
+) -> list[tuple[int, int, bytes]]:
+    """Split long audio at real silence midpoints into ~25s WAV chunks.
+
+    Keeping each transcription window <=35s prevents LLM segment-timestamp drift on long talks
+    and anchors every chunk to exact acoustic sample offsets.
+    """
+    if duration_ms <= 35000 or len(y) <= SR * 35:
+        return [(0, duration_ms, to_wav_bytes(y))]
+    cuts = [0]
+    cursor = 0
+    while duration_ms - cursor > 35000:
+        lo = cursor + 15000
+        hi = min(duration_ms - 5000, cursor + 35000)
+        best_mid = None
+        best_dur = -1
+        for ps, pe in pauses:
+            mid = (ps + pe) // 2
+            if lo <= mid <= hi and (pe - ps) > best_dur:
+                best_dur = pe - ps
+                best_mid = mid
+        nxt = best_mid if best_mid is not None else min(cursor + target_ms, duration_ms)
+        if nxt <= cursor:
+            break
+        cuts.append(nxt)
+        cursor = nxt
+    cuts.append(duration_ms)
+    chunks: list[tuple[int, int, bytes]] = []
+    for cs, ce in zip(cuts, cuts[1:]):
+        s_idx = max(0, int(cs * SR / 1000))
+        e_idx = min(len(y), int(ce * SR / 1000))
+        if e_idx > s_idx:
+            chunks.append((cs, ce, to_wav_bytes(y[s_idx:e_idx])))
+    return chunks or [(0, duration_ms, to_wav_bytes(y))]

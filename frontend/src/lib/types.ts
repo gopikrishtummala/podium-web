@@ -3,9 +3,24 @@ export type Band = 'good' | 'okay' | 'try'
 export type PaceBand = 'slow' | 'on_target' | 'fast' | 'rushing'
 
 export interface Topic { title: string; prompt: string }
+export interface SampleScript { title: string; text: string }
+export interface InterviewTrack {
+  label: string; blurb: string; rubric: string[]
+  questions: string[]; topics: Topic[]
+}
 export interface Pack {
   label: string; who: string; blurb: string
   accent: { dark: string; light: string }
+  framework?: 'BLUF' | 'FEYNMAN' | 'INTERVIEW' | 'PHRASING' | 'STAGE'
+  audiences?: string[]
+  prep_checklist?: string[]
+  default_target_s?: number
+  default_track?: string
+  tracks?: Record<string, InterviewTrack>
+  mode_cards?: Record<Mode, { label: string; blurb: string }>
+  scripts?: SampleScript[]
+  target_band?: { low: number; high: number }
+  recommended_lessons?: string[]
   rubric: string[]; questions: string[]; topics: Topic[]
 }
 export interface AppConfig {
@@ -13,6 +28,7 @@ export interface AppConfig {
   modes: Record<Mode, { label: string; blurb: string }>
   sample_script: string
   ai_enabled: boolean
+  user_email?: string | null
   ai_available: boolean
   ai_source?: 'server' | 'vertex' | null
   daily_ai_limit: number
@@ -35,6 +51,12 @@ export interface AiCoaching {
   followup_probes: string[]
   model: string; tone: string; generated_at_ms: number
 }
+export interface AiScript {
+  title: string
+  changes: string[]
+  script: string
+  model: string; tone: string; generated_at_ms: number
+}
 export interface Alignment {
   script_tokens: { raw: string; said: boolean }[]
   sentences: { from: number; to: number; text: string; status: 'read' | 'partial' | 'skipped'; matched: number; wpm: number | null; band: PaceBand | null }[]
@@ -43,6 +65,7 @@ export interface Alignment {
 export interface SessionMeta {
   mode: Mode; mode_label: string; pack: string; title: string
   script: string | null; topic: string | null; questions: string[]; question_times_ms: number[]; target_seconds: number | null
+  subtrack?: string | null; audience?: string | null
 }
 export interface Report {
   id: string; created_at_ms: number; meta: SessionMeta
@@ -65,7 +88,7 @@ export interface Report {
   pace_series: [number, number][]
   pitch_hz: number[]; rms_db: number[]; frame_ms: number
   pauses: [number, number][]; spectro: number[][]; spectro_step_ms: number
-  ai: AiCoaching | null; has_audio: boolean; models: Record<string, string>
+  ai: AiCoaching | null; ai_script?: AiScript | null; has_audio: boolean; models: Record<string, string>
 }
 export interface Summary {
   id: string; created_at_ms: number; mode: Mode; pack: string; title: string; duration_ms: number
@@ -78,4 +101,5 @@ export interface SessionSetup {
   mode: Mode; pack: string; title: string
   script?: string; topic?: string; questions?: string[]
   targetSeconds: number; prepSeconds: number; readQuestionsAloud: boolean
+  subtrack?: string; audience?: string
 }

@@ -53,3 +53,47 @@ def test_ai_off(tmp_path):
     assert cfg["ai_enabled"] is False and cfg["ai_available"] is False
     r = c.post("/api/ai/check", headers={"X-Gemini-Key": "AIzaFAKEFAKEFAKEFAKEFAKEFAKE"})
     assert r.status_code == 503
+
+
+def test_ai_cost_and_monthly_cap(tmp_path):
+    from types import SimpleNamespace as NS
+    c, store = make_client(tmp_path, PODIUM_AI_MONTHLY_USD="0.01", GEMINI_API_KEY="AIzaFAKEFAKEFAKEFAKEFAKEFAKE")
+    from app import gemini
+    # 1 minute of audio (~1920 tokens) + 300 text tokens in, 500 out.
+    u = NS(prompt_token_count=2220, prompt_tokens_details=[NS(modality="MediaModality.AUDIO", token_count=1920)],
+           candidates_token_count=500, thoughts_token_count=0)
+    cost = gemini.cost_usd(u)
+    assert abs(cost - (300 * 1.50 + 1920 * 1.50 + 500 * 9.00) / 1e6) < 1e-12
+    assert c.get("/api/config").json()["ai_available"] is True
+    store.add_ai_spend(gemini._month(), 0.02)            # over the $0.01 cap
+    assert gemini.budget_left() == 0
+    assert c.get("/api/config").json()["ai_available"] is False
+    with pytest.raises(gemini.GeminiError) as e:
+        gemini.check()                                    # refused before any network call
+    assert e.value.status == 429
+
+
+def test_rename_bulk_delete_and_audio_range(tmp_path):
+    c, store = make_client(tmp_path)
+    uid = "u_1234567890abcdef"
+    h = {"X-Podium-User": uid}
+    store.store.put(f"users/{uid}/audio/sess0001.webm", b"0123456789", "audio/webm")
+    store.save_session(uid, {
+        "id": "sess0001", "created_at_ms": 1,
+        "meta": {"mode": "topic", "pack": "executive", "title": "Old title"},
+        "inputs": {}, "summary": {"title": "Old title"},
+        "audio_key": f"users/{uid}/audio/sess0001.webm", "audio_type": "audio/webm",
+    })
+    r = c.patch("/api/sessions/sess0001", json={"title": "New title"}, headers=h)
+    assert r.status_code == 200 and r.json()["title"] == "New title"
+    assert store.load_session(uid, "sess0001")["meta"]["title"] == "New title"
+
+    a1 = c.get("/api/sessions/sess0001/audio", headers={**h, "Range": "bytes=2-5"})
+    assert a1.status_code == 206
+    assert a1.content == b"2345"
+    assert a1.headers["content-range"] == "bytes 2-5/10"
+
+    d = c.delete("/api/sessions", headers=h)
+    assert d.status_code == 200 and d.json()["deleted"] == 1
+    assert c.get("/api/sessions", headers=h).json() == []
+    assert store.store.get(f"users/{uid}/audio/sess0001.webm") is None

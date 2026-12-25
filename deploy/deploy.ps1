@@ -15,7 +15,10 @@ param(
   [string]   $Region  = "us-central1",
   [string]   $Service = "podium",
   [string]   $Bucket  = "",
-  [string[]] $Friends = @()
+  [string[]] $Friends = @(),
+  # Gemini through Vertex AI with the service's own identity (no API key). Billed per use;
+  # each person is limited to PODIUM_DAILY_AI_LIMIT coaching runs a day.
+  [switch]   $Ai
 )
 $ErrorActionPreference = "Stop"
 function Step($m) { Write-Host "`n==> $m" -ForegroundColor Cyan }
@@ -44,14 +47,25 @@ $Sa = "podium-run@$Project.iam.gserviceaccount.com"
 if ($LASTEXITCODE -ne 0) { Run iam service-accounts create podium-run --display-name="Podium on Cloud Run" }
 Run storage buckets add-iam-policy-binding "gs://$Bucket" --member="serviceAccount:$Sa" --role=roles/storage.objectAdmin --quiet | Out-Null
 
+if ($Ai) {
+  Step "AI: Vertex AI for the app's service account"
+  Run services enable aiplatform.googleapis.com
+  Run projects add-iam-policy-binding $Project --member="serviceAccount:$Sa" --role=roles/aiplatform.user --condition=None --quiet | Out-Null
+}
+
+Step "Letting Cloud Build build the container (new projects start without this)"
+Run projects add-iam-policy-binding $Project --member="serviceAccount:$ProjectNumber-compute@developer.gserviceaccount.com" --role=roles/run.builder --condition=None --quiet | Out-Null
+
 Step "Building and deploying (Cloud Build builds the Dockerfile; takes ~5-8 minutes the first time)"
-$envVars = "PODIUM_AI=off,PODIUM_REQUIRE_IAP=1,PODIUM_BUCKET=$Bucket,PODIUM_MAX_UPLOAD_MB=30"
+$envVars = "PODIUM_REQUIRE_IAP=1,PODIUM_BUCKET=$Bucket,PODIUM_MAX_UPLOAD_MB=30,PODIUM_DAILY_AI_LIMIT=20"
+if ($Ai) { $envVars += ",PODIUM_AI=on,PODIUM_USE_VERTEX=1,GOOGLE_CLOUD_PROJECT=$Project,GOOGLE_CLOUD_LOCATION=$Region" }
+else     { $envVars += ",PODIUM_AI=off" }
 Run beta run deploy $Service `
   --source $Root --region $Region `
   --service-account $Sa `
   --no-allow-unauthenticated --iap `
   --set-env-vars $envVars `
-  --memory 2Gi --cpu 1 --concurrency 4 --timeout 300 `
+  --memory 2Gi --cpu 1 --cpu-boost --concurrency 4 --timeout 300 `
   --min-instances 0 --max-instances 2 `
   --quiet
 

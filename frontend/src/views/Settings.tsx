@@ -27,9 +27,11 @@ export function SettingsView() {
 
   async function deleteAll() {
     if (!confirm(`Delete all ${sessions.length} sessions and recordings? This can’t be undone.`)) return
-    for (const x of sessions) await api.remove(x.id).catch(() => {})
-    sessionsCell.set([])
-    toast('All sessions deleted.')
+    try {
+      await api.removeAll()
+      sessionsCell.set([])
+      toast('All sessions deleted.')
+    } catch (e: any) { toast(e.message) }
   }
 
   return (
@@ -55,19 +57,26 @@ export function SettingsView() {
         <Row title="Teleprompter pause marks" hint="| at commas, ‖ at full stops."><Toggle label="Pause marks" on={s.pauseMarks} set={v => setSettings({ pauseMarks: v })} /></Row>
         <Row title="Teleprompter margins"><Seg label="Margins" value={s.promptMargin} set={v => setSettings({ promptMargin: v })} options={[['narrow', 'Narrow'], ['standard', 'Standard']]} /></Row>
         <Row title="Comfortable pace" hint={`Pace inside ${s.targetLow}–${s.targetHigh} wpm reads as comfortable. Research favours 110–160.`}>
-          <div class="row" style={{ '--gap': '8px' }}>
-            <input class="input num" style={{ width: 84 }} type="number" min={70} max={200} value={s.targetLow} aria-label="Lowest comfortable wpm"
-              onChange={e => { const v = +(e.target as HTMLInputElement).value; if (v >= 60 && v < s.targetHigh) setSettings({ targetLow: v }) }} />
-            <span class="muted">to</span>
-            <input class="input num" style={{ width: 84 }} type="number" min={100} max={240} value={s.targetHigh} aria-label="Highest comfortable wpm"
-              onChange={e => { const v = +(e.target as HTMLInputElement).value; if (v > s.targetLow && v <= 260) setSettings({ targetHigh: v }) }} />
+          <div class="stack" style={{ '--gap': '8px', alignItems: 'flex-end' }}>
+            <div class="row" style={{ '--gap': '6px' }}>
+              {([['Deliberate', 100, 140], ['Conversational', 110, 160], ['Energetic', 130, 180]] as const).map(([lbl, lo, hi]) => (
+                <button class="chip" aria-pressed={s.targetLow === lo && s.targetHigh === hi} onClick={() => setSettings({ targetLow: lo, targetHigh: hi })}>{lbl}</button>
+              ))}
+            </div>
+            <div class="row" style={{ '--gap': '8px' }}>
+              <input class="input num" style={{ width: 84 }} type="number" min={70} max={200} value={s.targetLow} aria-label="Lowest comfortable wpm"
+                onChange={e => { const v = +(e.target as HTMLInputElement).value; if (v >= 60 && v < s.targetHigh) setSettings({ targetLow: v }) }} />
+              <span class="muted">to</span>
+              <input class="input num" style={{ width: 84 }} type="number" min={100} max={240} value={s.targetHigh} aria-label="Highest comfortable wpm"
+                onChange={e => { const v = +(e.target as HTMLInputElement).value; if (v > s.targetLow && v <= 260) setSettings({ targetHigh: v }) }} />
+            </div>
           </div>
         </Row>
       </section>
       <div class="sp-16" />
       {cfg.ai_enabled !== false && <><section class="card" id="ai">
         <h2>AI coach · Gemini</h2>
-        <GeminiKey serverReady={cfg.ai_available} />
+        <GeminiKey serverReady={cfg.ai_available} managed={cfg.ai_source === 'vertex'} />
         <Row title="When to coach" hint="Sends your transcript and the measured numbers to Gemini. Your audio is used for transcription only.">
           <Seg<AiMode> label="AI coach mode" value={s.aiMode} set={v => setSettings({ aiMode: v })} options={[['auto', 'Every session'], ['on_demand', 'When I ask'], ['off', 'Off']]} />
         </Row>
@@ -77,16 +86,23 @@ export function SettingsView() {
       <div class="sp-16" />
       <section class="card">
         <h2>Your data</h2>
+        {cfg.user_email && <Row title="Signed in" hint="Your sessions are private to this Google account and follow you across devices.">
+          <div class="row" style={{ '--gap': '10px' }}><span class="small">{cfg.user_email}</span><a class="btn sm" href="/_gcp_iap/clear_login_cookie">Sign out</a></div>
+        </Row>}
         <Row title="Keep recordings" hint="Lets you replay a session. Off keeps only the transcript and numbers."><Toggle label="Keep recordings" on={s.saveAudio} set={v => setSettings({ saveAudio: v })} /></Row>
-        <Row title="Delete everything" hint={`${sessions.length} sessions stored for this browser.`}><button class="btn danger" onClick={deleteAll} disabled={!sessions.length}>Delete all sessions</button></Row>
-        <p class="tiny muted" style={{ marginTop: 12 }}>Sessions are linked to this browser with an anonymous id, not an account. Clearing site data loses access to them.</p>
+        <Row title="Delete everything" hint={`${sessions.length} sessions stored${cfg.user_email ? ' for your account' : ' for this browser'}.`}><button class="btn danger" onClick={deleteAll} disabled={!sessions.length}>Delete all sessions</button></Row>
+        <p class="tiny muted" style={{ marginTop: 12 }}>
+          {cfg.user_email
+            ? 'Sessions and recordings are stored privately for your signed-in Google account and follow you across devices.'
+            : 'Sessions are linked to this browser with an anonymous id, not an account. Clearing site data loses access to them.'}
+        </p>
       </section>
     </div>
   )
 }
 
 /** Connect Gemini with the user's own API key (stored only in this browser). */
-function GeminiKey({ serverReady }: { serverReady: boolean }) {
+function GeminiKey({ serverReady, managed }: { serverReady: boolean; managed: boolean }) {
   const saved = geminiKeyCell.use()
   const [draft, setDraft] = useState('')
   const [show, setShow] = useState(false)
@@ -122,13 +138,13 @@ function GeminiKey({ serverReady }: { serverReady: boolean }) {
         </div>
       ) : serverReady ? (
         <div class="row between" style={{ flexWrap: 'wrap' }}>
-          <div><div style={{ fontWeight: 600 }}>Connected through this server</div><div class="small muted">You can also use your own key instead.</div></div>
+          <div><div style={{ fontWeight: 600 }}>{managed ? 'Included for testers' : 'Connected through this server'}</div><div class="small muted">{managed ? 'Gemini via Google Cloud. No key needed.' : 'You can also use your own key instead.'}</div></div>
           <button class="btn sm" onClick={() => test()}>Test</button>
         </div>
       ) : (
         <p class="muted">Podium works without AI. Connect Gemini for two extras: <b>coaching on what you said</b> (what landed, what to watch, a rewrite of one line), and <b>verbatim transcription</b> that keeps every “um”, so your filler counts are accurate.</p>
       )}
-      {!saved && (
+      {!saved && !managed && (
         <div class="stack" style={{ '--gap': '8px' }}>
           <label class="small" for="gk" style={{ fontWeight: 600 }}>{serverReady ? 'Use my own key' : 'Gemini API key'}</label>
           <div class="row" style={{ '--gap': '8px', flexWrap: 'wrap' }}>

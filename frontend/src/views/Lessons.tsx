@@ -46,7 +46,7 @@ export function Lessons({ metric }: { metric?: string }) {
         </div>
 
         <div class="sp-32" />
-        <div class="lesson-group"><h2>Make your voice musical</h2><span class="small muted">Ideas from voice coach Roger Love</span></div>
+        <div class="lesson-group"><h2>Make your voice musical</h2><span class="small muted">Prosody, breath & emphasis drills</span></div>
         <p class="small muted" style={{ marginTop: 6 }}>Speaking well is a lot like singing: the same notes, rhythm and breath. These lessons teach the habits voice coaches work on, with drills you can record in Podium.</p>
         <div class="sp-12" />
         <div class="grid auto" style={{ '--min': '260px' }}>

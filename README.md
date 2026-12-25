@@ -1,65 +1,89 @@
 # Podium (web)
 
-A speaking coach in the browser. You speak; Podium measures pace, pauses, fillers, wording and
-vocal liveliness, and teaches the habits behind them. FastAPI backend (audio analysis with librosa)
-plus a Preact frontend, shipped as one container.
+An open-source speaking coach and vocal learning tool in the browser.
+
+You speak; Podium measures pace (WPM), pauses, fillers, hedging, signposting, pitch range, and vocal liveliness locally using `librosa` + Web Audio, gives you a plain-language breakdown and interactive voice drills, and optionally pairs with Gemini for verbatim transcription, tailored coaching, and AI-polished practice scripts.
+
+## Features
+
+- **Practice packs & tracks:** Executive presence (BLUF), Explain it back (Feynman), Interview practice (Behavioral, ML & AI, General Software & System Design, Product), Clear speech (prosody & phrasing), and Presentations.
+- **Three practice modes:** Read a script (teleprompter with pause marks & coverage), Talk on a topic, and Answer questions aloud.
+- **100% local acoustic analysis:** Runs without any API key using `librosa` and browser speech captions.
+- **Interactive voice lessons:** Drills for pace, pauses, fillers, hedging, melody (uptalk vs. anchor drop), emphasis (sentence gymnastics), live pitch mirror, and breath control.
+- **Optional AI coaching & script polish:** Connect your own Gemini API key in **Settings → Gemini** (stored only in your browser's `localStorage`), or configure server-side Gemini / Vertex AI.
 
 ## Run locally
 
+### Prerequisites
+- Python 3.12+
+- Node.js 20+
+
+### 1. Backend (FastAPI)
+
 ```powershell
-cd backend; ..\.venv\Scripts\python.exe -m uvicorn app.main:app --app-dir . --port 8100
-cd frontend; npm run dev          # http://localhost:5173, proxies /api to :8100
+python -m venv .venv
+.\.venv\Scripts\pip install -r backend\requirements.txt
+cd backend
+..\.venv\Scripts\python.exe -m uvicorn app.main:app --app-dir . --port 8100
 ```
 
-## Host it on Google Cloud for friends (private, no AI)
+### 2. Frontend (Preact + Vite)
 
-**What you get:**
-- **Cloud Run** runs the container, scaling to zero when nobody's using it.
-- **Identity-Aware Proxy (IAP)** sits in front of it. People sign in with their Google account, and only the accounts you list get in; everyone else is refused before reaching the app.
-- **A private Cloud Storage bucket** holds sessions and recordings. Each person's sessions are keyed to their signed-in account, so friends can't see each other's.
-- **AI is switched off** (`PODIUM_AI=off`): no Gemini calls, and the AI settings are hidden.
+```powershell
+cd frontend
+npm install
+npm run dev   # http://localhost:5173 (proxies /api to :8100)
+```
 
-### One-time setup
+Sessions and audio are saved locally under `./storage` (gitignored). No cloud account or API key is required to run locally.
 
-1. **Create a project and turn on billing.**
-   - Go to <https://console.cloud.google.com/projectcreate> and create the project.
-   - Link a billing account. For a few friends this should sit inside the free tier, but billing must be on.
-   - Add a budget alert of about $5 under Billing → Budgets & alerts.
-2. **Install the gcloud CLI** from <https://cloud.google.com/sdk/docs/install>, then sign in:
-   ```powershell
-   gcloud auth login
-   gcloud components install beta
-   ```
-3. **Deploy.** From the repo root:
+## Tests
+
+```powershell
+# Backend
+cd backend; ..\.venv\Scripts\python.exe -m pytest tests
+
+# Frontend
+cd frontend; npx tsc --noEmit; npm run build
+```
+
+## Optional: Self-host on Google Cloud Run (private behind IAP)
+
+If you want to host a private instance for yourself or a small group:
+
+1. Create a GCP project at <https://console.cloud.google.com/projectcreate> and enable billing (set a budget alert, or use `deploy/billing-cap.ps1`).
+2. Install the [gcloud CLI](https://cloud.google.com/sdk/docs/install) and sign in (`gcloud auth login`, `gcloud components install beta`).
+3. Deploy from the repo root:
    ```powershell
    ./deploy/deploy.ps1 -Project YOUR_PROJECT_ID -Friends friend1@gmail.com,friend2@gmail.com
    ```
-4. **Let people from outside an organisation sign in.** Friends' Gmail accounts need this; it's a console-only step.
-   - Open Security → Identity-Aware Proxy, find the `podium` Cloud Run service and choose to configure its OAuth.
-   - Use a **custom OAuth client** (the console can generate one).
-   - Under Google Auth Platform → Audience, set **User type: External**.
-   - Publish the app: it only asks for basic sign-in scopes, so no Google review is needed.
-5. **Send the link** the script printed (`https://podium-….run.app`).
+   Pass `-Ai` to enable Vertex AI Gemini coaching (`GOOGLE_CLOUD_LOCATION` can be set to `global` for Gemini preview models).
+4. Configure the OAuth consent screen in **Security → Identity-Aware Proxy** (External audience, or add friends under **Test users**).
+5. Manage access and view usage:
+   ```powershell
+   ./deploy/friends.ps1 -Add carol@gmail.com
+   ./deploy/dashboard.ps1
+   ```
 
-### Managing access
-
-```powershell
-./deploy/friends.ps1 -Add carol@gmail.com
-./deploy/friends.ps1 -Remove bob@gmail.com
-./deploy/friends.ps1                     # list who has access
-```
-
-### Updating
-
-Re-run `./deploy/deploy.ps1 -Project YOUR_PROJECT_ID`. It rebuilds and rolls out a new revision.
-
-### Settings (environment variables)
+## Environment variables
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `PODIUM_AI` | `on` | `off` disables every AI feature, including keys users add themselves. |
-| `PODIUM_REQUIRE_IAP` | off | `1` refuses API calls that didn't come through IAP. |
-| `PODIUM_BUCKET` | (local folder) | Cloud Storage bucket for sessions and audio. |
-| `PODIUM_MAX_UPLOAD_MB` | 40 | Keep it at 30 or less on Cloud Run, whose request limit is 32 MiB. |
-| `PODIUM_DAILY_SESSION_LIMIT` | 60 | Practice sessions per person per day. |
-| `GEMINI_API_KEY` / `PODIUM_USE_VERTEX` | none | Server-side AI, for when you turn AI back on. |
+| `PODIUM_AI` | `on` | `off` disables all AI features, including user-supplied keys. |
+| `PODIUM_REQUIRE_IAP` | `0` | `1` refuses `/api/*` calls that didn't come through IAP. |
+| `PODIUM_BUCKET` | *(local `./storage`)* | GCS bucket for sessions, audio, and caches. |
+| `PODIUM_MAX_UPLOAD_MB` | `40` | Max audio upload size (keep `<= 30` on Cloud Run). |
+| `PODIUM_DAILY_SESSION_LIMIT` | `60` | Practice sessions per user per day. |
+| `PODIUM_DAILY_AI_LIMIT` | `20` | Server-paid AI calls per user per day. |
+| `PODIUM_AI_MONTHLY_USD` | `10` | Monthly server-paid AI spend cap. |
+| `GEMINI_API_KEY` / `PODIUM_USE_VERTEX` | *(none)* | Optional server-side Gemini / Vertex AI credentials. |
+
+## Documentation
+
+- [Architecture & audio pipeline](docs/architecture.md)
+- [Contributing guide](CONTRIBUTING.md)
+- [MIT License](LICENSE)
+
+## License
+
+[MIT](LICENSE)

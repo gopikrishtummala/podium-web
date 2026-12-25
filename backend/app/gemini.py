@@ -12,6 +12,7 @@ import re
 import time
 
 from .config import settings
+from . import store
 
 log = logging.getLogger("podium.gemini")
 
@@ -81,20 +82,52 @@ def _models(primary: str) -> list[str]:
     return out
 
 
+def _month() -> str:
+    return time.strftime("%Y-%m", time.gmtime())
+
+
+def budget_left() -> float:
+    return max(0.0, settings.ai_monthly_usd - store.ai_spend(_month()))
+
+
+def cost_usd(usage) -> float:
+    """Dollar cost of one response from its token counts (thinking tokens bill as output)."""
+    if usage is None:
+        return 0.0
+    prompt = usage.prompt_token_count or 0
+    audio = sum((d.token_count or 0) for d in (usage.prompt_tokens_details or [])
+                if "AUDIO" in str(getattr(d, "modality", "")).upper())
+    out = (usage.candidates_token_count or 0) + (usage.thoughts_token_count or 0)
+    return ((prompt - audio) * settings.price_in_text + audio * settings.price_in_audio
+            + out * settings.price_out) / 1_000_000
+
+
 def _generate(primary: str, contents, *, system: str | None, temperature: float, max_tokens: int,
-              schema: dict | None = None, key: str | None = None) -> tuple[str, str]:
+              schema: dict | None = None, key: str | None = None, thinking: int | None = None) -> tuple[str, str]:
     from google.genai import types
+    server_paid = not key
+    if server_paid and budget_left() <= 0:
+        raise GeminiError("This month's AI budget has been used up. Your measured coaching still works, "
+                          "and AI comes back on the 1st.", 429)
     last: Exception | None = None
     for model in _models(primary):
         cfg = types.GenerateContentConfig(
             temperature=temperature, max_output_tokens=max_tokens,
             response_mime_type="application/json", system_instruction=system,
             response_schema=schema,
+            # 2.5 models "think" by default and thinking tokens bill as output; cap them.
+            thinking_config=(types.ThinkingConfig(thinking_budget=thinking) if "2.5" in model else
+                             types.ThinkingConfig(thinking_level="MINIMAL" if thinking == 0 else "LOW")) if thinking is not None else None,
         )
         try:
             t0 = time.time()
             r = client(key).models.generate_content(model=model, contents=contents, config=cfg)
-            log.info("gemini %s ok in %.1fs", model, time.time() - t0)
+            usd = cost_usd(getattr(r, "usage_metadata", None))
+            if server_paid:
+                total = store.add_ai_spend(_month(), usd)
+                log.info("gemini %s ok in %.1fs, $%.5f (month $%.3f of $%.2f)", model, time.time() - t0, usd, total, settings.ai_monthly_usd)
+            else:
+                log.info("gemini %s ok in %.1fs (user key)", model, time.time() - t0)
             return (r.text or "").strip(), model
         except Exception as e:  # model missing, quota, network: try the next model
             log.warning("gemini %s failed: %s", model, str(e)[:200])
@@ -151,7 +184,7 @@ def transcribe(wav: bytes, hint: str | None = None, key: str | None = None) -> t
     raw, model = _generate(
         settings.transcribe_model,
         [types.Part.from_bytes(data=wav, mime_type="audio/wav"), prompt],
-        system=None, temperature=0.0, max_tokens=8192, schema=_TRANSCRIBE_SCHEMA, key=key,
+        system=None, temperature=0.0, max_tokens=8192, schema=_TRANSCRIBE_SCHEMA, key=key, thinking=0,
     )
     data = _json(raw) or {}
     segs = []
@@ -301,15 +334,72 @@ def parse_coaching(raw: str, model: str, tone: str) -> dict | None:
 
 def coach(report: dict, pack: dict, tone: str, recent_focus: list[str], key: str | None = None) -> dict:
     raw, model = _generate(settings.coach_model, user_prompt(report, pack, recent_focus),
-                           system=system_instruction(tone, pack["rubric"]), temperature=0.35, max_tokens=2048, key=key)
+                           system=system_instruction(tone, pack["rubric"]), temperature=0.35, max_tokens=4096, key=key, thinking=512)
     parsed = parse_coaching(raw, model, tone)
     if parsed is None:
         raise GeminiError("Gemini returned an unexpected format. Try again.")
     return parsed
 
 
+_SCRIPT_SCHEMA = {
+    "type": "OBJECT",
+    "properties": {
+        "title": {"type": "STRING"},
+        "changes": {"type": "ARRAY", "items": {"type": "STRING"}},
+        "script": {"type": "STRING"},
+    },
+    "required": ["title", "changes", "script"],
+}
+
+
+def rewrite_script(report: dict, pack: dict, tone: str, key: str | None = None) -> dict:
+    """Turn the user's spoken transcript into a clean, break-marked script to practice next."""
+    meta = report["meta"]
+    rubric = ", ".join(pack.get("rubric", []))
+    prompt_parts = [
+        f"Mode: {meta['mode_label']} | Pack: {pack['label']} ({pack['blurb']})",
+        f"Rubric: {rubric}",
+    ]
+    if meta.get("topic"):
+        prompt_parts.append(f"Prompt/Topic: {meta['topic']}")
+    if meta.get("questions"):
+        prompt_parts.append("Questions: " + " | ".join(meta["questions"][:5]))
+    if meta.get("audience"):
+        prompt_parts.append(f"Audience: {meta['audience']}")
+    prompt_parts.append(f"Tone: {TONES.get(tone, TONES['executive'])}")
+    prompt_parts.append("\nSpoken transcript:\n" + report["transcript"])
+
+    sys_inst = (
+        "You are an expert speaking coach. Rewrite the speaker's OWN transcript into a clean, "
+        "natural, ready-to-read script they can practice aloud next on a teleprompter.\n"
+        "Rules:\n"
+        "- Keep the speaker's own content, examples, terminology, and core message — do NOT replace it with generic fluff.\n"
+        "- Fix the flow and structure to match the pack rubric (e.g. bottom line first, clear signposting, crisp transitions).\n"
+        "- If the speaker made a factual, technical, or conceptual mistake while explaining a topic, gently fix it in the script and note what you corrected in 'changes'.\n"
+        "- Remove fillers (um, uh, like), false starts, hedging, and repetition.\n"
+        "- Write for the ear: short, punchy sentences (10-18 words), clear punctuation (commas and full stops), and separate beats/sections with blank lines (\\n\\n) so the teleprompter shows natural breath breaks.\n"
+        "- Keep roughly the same length or slightly tighter.\n"
+        "- Return 2-3 short bullet strings in 'changes' summarizing how flow or accuracy was improved."
+    )
+    raw, model = _generate(
+        settings.coach_model, "\n".join(prompt_parts),
+        system=sys_inst, temperature=0.35, max_tokens=4096, schema=_SCRIPT_SCHEMA, key=key, thinking=512,
+    )
+    d = _json(raw)
+    if not isinstance(d, dict) or not str(d.get("script", "")).strip():
+        raise GeminiError("Gemini returned an unexpected script format. Try again.")
+    return {
+        "title": str(d.get("title") or meta.get("title") or "Polished script").strip()[:120],
+        "changes": [str(c).strip() for c in d.get("changes", []) if str(c).strip()][:4],
+        "script": str(d["script"]).strip(),
+        "model": model,
+        "tone": tone,
+        "generated_at_ms": int(time.time() * 1000),
+    }
+
+
 def check(key: str | None = None) -> str:
     """A tiny call to prove the key (or the server's credentials) works. Returns the model used."""
     _, model = _generate(settings.coach_model, 'Reply with {"ok": true}', system=None, temperature=0.0,
-                         max_tokens=20, key=key)
+                         max_tokens=20, key=key, thinking=0)
     return model

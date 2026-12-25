@@ -23,4 +23,8 @@ foreach ($p in $Remove) {
   & gcloud iap web remove-iam-policy-binding @common --member="user:$p" --role=roles/iap.httpsResourceAccessor --quiet | Out-Null
   Write-Host "- $p"
 }
+if ($Add) {
+  Write-Host "`nAlso add new people as Test users (the sign-in screen is in Testing mode, which only admits them):" -ForegroundColor Yellow
+  Write-Host "  https://console.cloud.google.com/auth/audience  ->  Test users  ->  + Add users"
+}
 & gcloud iap web get-iam-policy @common --flatten="bindings[].members" --filter="bindings.role:roles/iap.httpsResourceAccessor" --format="value(bindings.members)"

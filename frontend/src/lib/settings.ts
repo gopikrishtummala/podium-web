@@ -10,6 +10,8 @@ export interface Settings {
   targetLow: number
   targetHigh: number
   lastPack: string
+  lastInterviewTrack: string
+  lastAudience: string
   visual: Visual
   saveAudio: boolean
   liveStats: boolean
@@ -25,7 +27,7 @@ export interface Settings {
 }
 
 export const DEFAULTS: Settings = {
-  theme: 'dark', targetLow: 110, targetHigh: 160, lastPack: 'executive', visual: 'blob', saveAudio: true,
+  theme: 'dark', targetLow: 110, targetHigh: 160, lastPack: 'executive', lastInterviewTrack: 'behavioral', lastAudience: 'Board / VP', visual: 'blob', saveAudio: true,
   liveStats: true, liveTranscript: true, showNumbers: false, promptSize: 34, promptMargin: 'narrow', pauseMarks: true,
   aiMode: 'auto', aiTone: 'executive', aiRecentFocus: true, onboarded: false,
 }

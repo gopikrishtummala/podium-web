@@ -10,8 +10,11 @@ def build(doc: dict, low: int = A.TARGET_LOW_WPM, high: int = A.TARGET_HIGH_WPM)
     meta = doc["meta"]
     typed = inp["source"] == "typed"
     words = [tuple(w) for w in inp["words"]]
-    toks = A.tokenize_timed(words)
     duration = int(inp["duration_ms"])
+    if not typed and duration > 0 and words and words[-1][2] > duration + 500:
+        scale = duration / max(words[-1][2], 1)
+        words = [(w, int(s * scale), max(int(e * scale), int(s * scale) + 1)) for w, s, e in words]
+    toks = A.tokenize_timed(words)
     pauses = None if typed or inp.get("pauses") is None else [tuple(p) for p in inp["pauses"]]
 
     alignment = None
@@ -113,7 +116,7 @@ def build(doc: dict, low: int = A.TARGET_LOW_WPM, high: int = A.TARGET_HIGH_WPM)
         "pace_series": A.pace_series(toks, duration),
         "pitch_hz": inp.get("pitch_hz") or [], "rms_db": inp.get("rms_db") or [], "frame_ms": inp.get("frame_ms", 32),
         "pauses": inp.get("pauses") or [], "spectro": inp.get("spectro") or [], "spectro_step_ms": 128,
-        "ai": doc.get("ai"), "has_audio": bool(doc.get("audio_key")), "models": doc.get("models", {}),
+        "ai": doc.get("ai"), "ai_script": doc.get("ai_script"), "has_audio": bool(doc.get("audio_key")), "models": doc.get("models", {}),
     }
 
 

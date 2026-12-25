@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { IArrow, IBack, IMic, IPause, IPlay } from '../components/Icons'
 import { Play } from '../components/Play'
+import { MicEngine } from '../lib/audio'
 import { cx } from '../lib/format'
 import { navigate } from '../lib/router'
 import { useSettings } from '../lib/settings'
@@ -14,9 +15,14 @@ import { speak, stopSpeaking, type Seg } from '../lib/tts'
  */
 export const VOICE_LESSONS: Record<string, { kicker: string; title: string; why: string; trick: string }> = {
   melody: {
-    kicker: 'Melody', title: 'Hold the comma',
-    why: 'When your pitch drops, listeners hear “I’m finished”. Drop at every comma and you sound flat, and people jump in before your point lands.',
-    trick: 'At a comma, hold the note or lift it slightly, then pause. Save the full drop for the end of your point. Lifting doesn’t turn a statement into a question; it says “there’s more”.',
+    kicker: 'Melody', title: 'Hold the comma, anchor the stop',
+    why: 'When your pitch drops at a comma, listeners think you’re done and interrupt. When it rises at a full stop (“uptalk”), statements sound like unsure questions.',
+    trick: 'At a comma, hold the note or lift slightly, then pause. At a full stop, drop your pitch firmly like placing a heavy block — without fading your volume.',
+  },
+  emphasis: {
+    kicker: 'Emphasis', title: 'Spotlight the key word',
+    why: 'When every word gets the same weight, listeners tune out. Moving your vocal spotlight changes what a sentence actually means.',
+    trick: 'Pick one power word per sentence and both lift its pitch and stretch its main vowel slightly. Contrast creates clarity without shouting.',
   },
   range: {
     kicker: 'Pitch range', title: 'Use more notes',
@@ -76,6 +82,7 @@ export function VoiceLesson({ id }: { id: string }) {
       <div class="sp-24" />
       <div class="stack" style={{ '--gap': '18px' }}>
         {id === 'melody' && <MelodyLesson />}
+        {id === 'emphasis' && <EmphasisLesson />}
         {id === 'range' && <RangeLesson />}
         {id === 'silence' && <SilenceLesson />}
         {id === 'pace-mix' && <PaceMixLesson />}
@@ -83,7 +90,7 @@ export function VoiceLesson({ id }: { id: string }) {
         {id === 'breath' && <BreathLesson />}
         {id === 'stories' && <StoryLesson />}
         <section class="card focus-card stack"><span class="eyebrow">The trick</span><p class="trick">{l.trick}</p></section>
-        <p class="small muted">Lesson ideas from voice coach Roger Love, in Podium’s words. Podium measures some of these roughly from your recording and shows them as guides in your report.</p>
+        <p class="small muted">Grounded in vocal pedagogy (including Roger Love’s five-control framework and prosody research), adapted into Podium’s drills.</p>
       </div>
     </div>
   )
@@ -141,12 +148,13 @@ function Contour({ d }: { d: string }) {
 
 function MelodyLesson() {
   const [last, set] = useState(-1)
+  const [uptalk, setUptalk] = useState(-1)
   const [mood, setMood] = useState(-1)
   const drop: Seg[] = [{ text: 'We hit our target this', wpm: 150, pitch: 1.05 }, { text: 'quarter,', wpm: 135, pitch: 0.7, volume: 0.85, after: 700 }, { text: 'and next quarter we can do even better.', wpm: 150, pitch: 1.0 }]
   const hold: Seg[] = [{ text: 'We hit our target this', wpm: 150, pitch: 1.0 }, { text: 'quarter,', wpm: 135, pitch: 1.25, after: 700 }, { text: 'and next quarter we can do even better.', wpm: 150, pitch: 1.05 }]
   return <>
     <section class="card stack">
-      <h2>Dropping vs holding</h2>
+      <h2>Dropping vs holding at commas</h2>
       <p class="muted">Play both. In which one does it sound like the speaker has finished at the comma?</p>
       <div class="row">
         <Play label="Drops at the comma" on={last === 0} set={() => set(0)} segs={drop} />
@@ -156,6 +164,17 @@ function MelodyLesson() {
       {last >= 0 && <p class="small">{last === 0
         ? 'The drop at “quarter” sounds like a full stop. In a meeting, that’s where someone starts talking over you.'
         : 'The note holds (or lifts) at “quarter”, so listeners wait for the rest. The drop comes at the real end.'}</p>}
+    </section>
+    <section class="card stack">
+      <h2>Uptalk vs the anchor drop (full stops)</h2>
+      <p class="muted">Raising your pitch at the end of a statement (“uptalk”) makes a firm decision sound like you’re asking permission.</p>
+      <div class="row">
+        <Play label="Uptalk (unsure)" on={uptalk === 0} set={() => setUptalk(0)} segs={[{ text: 'The rollout is ready for', wpm: 150, pitch: 1.0 }, { text: 'Monday?', wpm: 135, pitch: 1.45 }]} />
+        <Play label="Anchor drop (decisive)" on={uptalk === 1} set={() => setUptalk(1)} segs={[{ text: 'The rollout is ready for', wpm: 150, pitch: 1.05 }, { text: 'Monday.', wpm: 125, pitch: 0.72, volume: 1.0 }]} />
+      </div>
+      {uptalk >= 0 && <p class="small">{uptalk === 0
+        ? 'Notice how “Monday?” turns a status update into a question.'
+        : 'Dropping firmly on “Monday.” lands the decision with authority while keeping full volume.'}</p>}
     </section>
     <section class="card stack">
       <h2>Melody carries the mood</h2>
@@ -169,7 +188,54 @@ function MelodyLesson() {
     <section class="card stack">
       <h2>Your report shows this</h2>
       <p class="muted">Open the <b>Melody</b> layer on any session. Each phrase end gets an arrow: ↗ lifted, → held, ↘ dropped. Red arrows are drops at a comma, the ones to work on.</p>
-      <div class="row"><Drill title="Drill · Hold the comma" script={'We hit our target this quarter, and next quarter we can do even better. The team worked hard, the customers noticed, and the numbers show it. Here is what comes next, and why it matters.'} /></div>
+      <div class="row"><Drill title="Drill · Hold the comma & anchor the stop" script={'We hit our target this quarter, and next quarter we can do even better. The rollout is ready for Monday. The team worked hard, the customers noticed, and the numbers show it.'} /></div>
+    </section>
+  </>
+}
+
+// ----------------------------------------------------------------------------------------- emphasis
+
+const GYM_WORDS: [string, string][] = [
+  ['I', 'Someone else might have said it, not me.'],
+  ['never', 'Strong denial — it did not happen at all.'],
+  ['said', 'Maybe I implied or wrote it, but I never spoke it.'],
+  ['we', 'Another team might have, not us.'],
+  ['cut', 'We might freeze or move it, not cut it.'],
+  ['the', ''],
+  ['budget', 'It was headcount or timeline, not the budget.'],
+  ['today.', 'We might cut it next quarter, just not today.'],
+]
+
+function EmphasisLesson() {
+  const [focus, setFocus] = useState<number>(-1)
+  const playWord = (idx: number) => {
+    setFocus(idx)
+    const segs: Seg[] = GYM_WORDS.map(([w], i) =>
+      i === idx
+        ? { text: w, wpm: 115, pitch: 1.35, volume: 1, after: 80 }
+        : { text: w, wpm: 160, pitch: 0.96, volume: 0.85 }
+    )
+    speak(segs)
+  }
+  return <>
+    <section class="card stack">
+      <h2>Sentence gymnastics</h2>
+      <p class="muted">Tap any highlighted word to put the vocal spotlight on it, and hear how the exact same sentence changes meaning.</p>
+      <p style={{ lineHeight: 2 }}>
+        {GYM_WORDS.map(([w, meaning], i) => (
+          meaning ? (
+            <><button class={cx('tapword', focus === i && 'gap')} style={focus === i ? { borderColor: 'var(--accent)', fontWeight: 700 } : undefined} onClick={() => playWord(i)}>{w}</button> </>
+          ) : <>{w} </>
+        ))}
+      </p>
+      {focus >= 0 && GYM_WORDS[focus][1] && (
+        <p class="small"><b>Spotlight on “{GYM_WORDS[focus][0]}”:</b> {GYM_WORDS[focus][1]}</p>
+      )}
+    </section>
+    <section class="card stack">
+      <h2>Vowel stretch + pitch lift</h2>
+      <p class="muted">Don’t just shout louder to emphasise a word. Slightly stretch its main vowel and lift your pitch a notch — that’s what listeners’ ears lock onto.</p>
+      <div class="row"><Drill title="Drill · Spotlight the key word" script={'I never said we should cut the budget today. What we need is a clearer priority, not a smaller goal. This quarter is our turning point.'} /></div>
     </section>
   </>
 }
@@ -180,6 +246,40 @@ const STAIR_WORDS = ['Now', 'I’m', 'walking', 'up', 'the', 'stairs']
 function RangeLesson() {
   const [step, setStep] = useState(-1)
   const [dir, setDir] = useState<'up' | 'down' | 'same' | null>(null)
+  const [mirrorOn, setMirrorOn] = useState(false)
+  const [hz, setHz] = useState(0)
+  const [spanSt, setSpanSt] = useState(0)
+  const mic = useRef<MicEngine | null>(null)
+  const voiced = useRef<number[]>([])
+
+  useEffect(() => {
+    if (!mirrorOn) { mic.current?.close(); mic.current = null; return }
+    let cancelled = false, raf = 0
+    const eng = new MicEngine()
+    mic.current = eng
+    voiced.current = []
+    eng.open().then(() => {
+      if (cancelled) { eng.close(); return }
+      const loop = () => {
+        const f = eng.sample()
+        if (f.pitchHz > 0) {
+          setHz(Math.round(f.pitchHz))
+          voiced.current.push(f.pitchHz)
+          if (voiced.current.length > 180) voiced.current.shift()
+          if (voiced.current.length >= 10) {
+            const lo = Math.min(...voiced.current), hi = Math.max(...voiced.current)
+            setSpanSt(Math.round(12 * Math.log2(hi / lo) * 10) / 10)
+          }
+        } else {
+          setHz(0)
+        }
+        raf = requestAnimationFrame(loop)
+      }
+      raf = requestAnimationFrame(loop)
+    }).catch(() => setMirrorOn(false))
+    return () => { cancelled = true; cancelAnimationFrame(raf); eng.close(); mic.current = null }
+  }, [mirrorOn])
+
   const run = (d: 'up' | 'down' | 'same') => {
     setDir(d)
     const words = d === 'up' ? STAIR_WORDS : d === 'down' ? ['Now', 'I’m', 'walking', 'down', 'the', 'stairs'] : ['Now', 'I’m', 'on', 'the', 'same', 'stair']
@@ -197,6 +297,23 @@ function RangeLesson() {
         <button class={cx('btn', dir === 'down' && 'primary')} onClick={() => run('down')}>Walk down</button>
         <button class={cx('btn', dir === 'same' && 'primary')} onClick={() => run('same')}>Same stair</button>
       </div>
+    </section>
+    <section class="card stack">
+      <div class="row between">
+        <div>
+          <h2>Live pitch mirror</h2>
+          <p class="muted small">Try the stair drill out loud and watch your pitch range climb (aim for 4–12 semitones). Nothing is recorded.</p>
+        </div>
+        <button class={cx('btn sm', mirrorOn ? 'danger' : 'primary')} onClick={() => setMirrorOn(v => !v)}>
+          {mirrorOn ? 'Stop mic' : <><IMic />Try with mic</>}
+        </button>
+      </div>
+      {mirrorOn && (
+        <div class="row" style={{ '--gap': '24px' }}>
+          <div class="stat"><b class="num">{hz ? `${hz} Hz` : '—'}</b><span class="small muted">live pitch</span></div>
+          <div class="stat"><b class="num" style={{ color: spanSt >= 4 ? 'var(--band-good)' : 'var(--band-okay)' }}>{spanSt.toFixed(1)} st</b><span class="small muted">range so far</span></div>
+        </div>
+      )}
     </section>
     <section class="card stack">
       <h2>Three days to more range</h2>
@@ -312,6 +429,8 @@ function BreathLesson() {
   const [phase, setPhase] = useState(0)
   const [left, setLeft] = useState(PHASES[0][1])
   const [rounds, setRounds] = useState(0)
+  const [sssOn, setSssOn] = useState(false)
+  const [sssSec, setSssSec] = useState(0)
   const t = useRef<number>()
   useEffect(() => {
     if (!running) return
@@ -323,6 +442,12 @@ function BreathLesson() {
     }, 1000)
     return () => clearTimeout(t.current)
   }, [running, phase, left])
+  useEffect(() => {
+    if (!sssOn) return
+    if (sssSec >= 12) { setSssOn(false); return }
+    const id = setTimeout(() => setSssSec(s => s + 1), 1000)
+    return () => clearTimeout(id)
+  }, [sssOn, sssSec])
   const scale = running ? PHASES[phase][2] : 1
   const dur = running ? PHASES[phase][1] : 0.4
   return <>
@@ -338,11 +463,22 @@ function BreathLesson() {
       </div>
     </section>
     <section class="card stack">
-      <h2>Breathe low, speak on the way out</h2>
+      <h2>The 10-second “Sss” steady-air drill</h2>
+      <p class="muted">Take a low belly breath and hiss out a completely even “Ssssss” for 10 seconds. If it wobbles, you’re dumping air too fast instead of supporting it from your ribs.</p>
+      <div class="row" style={{ '--gap': '14px' }}>
+        <button class="btn" onClick={() => { if (sssOn) setSssOn(false); else { setSssSec(0); setSssOn(true) } }}>
+          {sssOn ? <><IPause />Stop</> : <><IPlay />Start 12s timer</>}
+        </button>
+        <b class="num" style={{ fontSize: 22, color: sssSec >= 10 ? 'var(--band-good)' : undefined }}>{sssSec}s / 10s</b>
+      </div>
+    </section>
+    <section class="card stack">
+      <h2>3-minute pre-talk warm-up</h2>
       <ol class="stack" style={{ margin: 0, paddingLeft: 20, '--gap': '8px' }}>
-        <li>Sit or stand tall: chest up, shoulders back and down. Put a hand on your stomach.</li>
-        <li>Breathe in through your nose and let your <b>stomach come forward</b>, as if filling a balloon. Your shoulders shouldn’t rise.</li>
-        <li>Speak while your stomach <b>slowly comes back in</b>. If it’s not moving, you’re holding your breath, and that’s when the voice gets thin or creaky.</li>
+        <li><b>Chest hum (30s):</b> Hand on your sternum, hum a low “Mmm” until you feel your chest vibrate.</li>
+        <li><b>Lip trills or sirens (45s):</b> Glide smoothly from low to high and back down to loosen your throat.</li>
+        <li><b>Counted phrasing (45s):</b> On one calm breath, count 1 to 10 clearly without fading on 9 and 10.</li>
+        <li><b>Breathe low, speak out:</b> Let your stomach come forward on the inhale and speak as it gently comes back in.</li>
       </ol>
     </section>
     <section class="card stack">

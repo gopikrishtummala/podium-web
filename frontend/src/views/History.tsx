@@ -82,7 +82,9 @@ export function History() {
             <>
               {i > 0 && <div class="divider" style={{ margin: '0 16px' }} />}
               <a class="session-row" href={`/session/${x.id}`}>
-                <span class="score-badge num" style={{ color: x.overall >= 75 ? 'var(--band-good)' : x.overall >= 55 ? 'var(--band-okay)' : 'var(--band-try)' }}>{x.overall}</span>
+                <span class="score-badge num" style={{ color: x.overall >= 75 ? 'var(--band-good)' : x.overall >= 55 ? 'var(--band-okay)' : 'var(--band-try)', fontSize: s.showNumbers ? 18 : 12 }}>
+                  {s.showNumbers ? x.overall : scoreWord(x.overall)}
+                </span>
                 <div style={{ minWidth: 0 }}>
                   <div style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{x.title}</div>
                   <div class="tiny muted">{cfg.packs[x.pack]?.label} · {cfg.modes[x.mode]?.label} · {dateLabel(x.created_at_ms)}</div>

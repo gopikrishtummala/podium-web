@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { VoiceVisual } from '../components/VoiceVisual'
-import { IPause, IPlay, ISkip, IX } from '../components/Icons'
+import { IPause, IPlay, ISkip, ISettings, IX } from '../components/Icons'
 import { MicEngine } from '../lib/audio'
 import { LiveSpeech, liveFillerCount, speechSupported } from '../lib/speech'
 import { api } from '../lib/api'
 import { navigate } from '../lib/router'
 import { setupCell, toast } from '../lib/store'
-import { getSettings, useSettings } from '../lib/settings'
+import { getSettings, setSettings, useSettings } from '../lib/settings'
 import { clock } from '../lib/format'
 import { refreshSessions } from '../App'
 
@@ -32,6 +32,7 @@ export function Record() {
   const [paused, setPaused] = useState(false)
   const [speaking, setSpeaking] = useState(false)
   const [scriptPos, setScriptPos] = useState(0)
+  const [tuneOpen, setTuneOpen] = useState(false)
   const targetHit = useRef(false)
   const wake = useRef<any>(null)
 
@@ -193,6 +194,7 @@ export function Record() {
       mode: setup!.mode, pack: setup!.pack, title: setup!.title, script: setup!.script ?? null, topic: setup!.topic ?? null,
       questions: setup!.questions ?? [], question_times_ms: qTimes.current.filter(x => x != null),
       target_seconds: setup!.targetSeconds, target_low: st.targetLow, target_high: st.targetHigh, save_audio: st.saveAudio,
+      subtrack: setup!.subtrack ?? null, audience: setup!.audience ?? null,
     }))
     const ext = blob.type.includes('mp4') ? 'm4a' : blob.type.includes('ogg') ? 'ogg' : 'webm'
     f.set('audio', blob, `take.${ext}`)
@@ -235,8 +237,32 @@ export function Record() {
           {isScript && phase === 'live' && s.liveStats && wpm > 0 && <span class="live-pill num" style={{ color: `var(--${paceBand})` }}>{wpm} wpm</span>}
           {isScript && phase === 'live' && <VoiceVisual source={frame} mode={s.visual === 'off' ? 'off' : 'orb'} size={44} />}
         </div>
-        <span class="small muted" style={{ maxWidth: 220, textAlign: 'right', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{setup.title}</span>
+        <div class="row" style={{ '--gap': '8px' }}>
+          {phase === 'live' && (
+            <button class="btn icon ghost" onClick={() => setTuneOpen(v => !v)} aria-label="Tune display" aria-expanded={tuneOpen}><ISettings /></button>
+          )}
+          <span class="small muted" style={{ maxWidth: 180, textAlign: 'right', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{setup.title}</span>
+        </div>
       </div>
+
+      {tuneOpen && phase === 'live' && (
+        <div class="card tight stack" style={{ position: 'fixed', top: 68, right: 16, zIndex: 80, width: 'min(320px, calc(100vw - 32px))', '--gap': '10px', background: 'var(--card-solid)' }}>
+          <div class="row between"><b class="small">Display & cues</b><button class="btn sm ghost" onClick={() => setTuneOpen(false)}>Done</button></div>
+          {isScript && <>
+            <div class="field"><label class="tiny">Text size · {s.promptSize}px</label>
+              <input type="range" min={22} max={56} value={s.promptSize} onInput={e => setSettings({ promptSize: +(e.target as HTMLInputElement).value })} />
+            </div>
+            <label class="row between small" style={{ cursor: 'pointer' }}><span>Pause marks (| / ‖)</span><span class="switch"><input type="checkbox" checked={s.pauseMarks} onChange={e => setSettings({ pauseMarks: (e.target as HTMLInputElement).checked })} /><span /></span></label>
+            <div class="row between small"><span>Margins</span><div class="seg">
+              <button aria-pressed={s.promptMargin === 'narrow'} onClick={() => setSettings({ promptMargin: 'narrow' })}>Narrow</button>
+              <button aria-pressed={s.promptMargin === 'standard'} onClick={() => setSettings({ promptMargin: 'standard' })}>Standard</button>
+            </div></div>
+            <button class="btn sm" onClick={() => { setScriptPos(0); setTuneOpen(false) }}>Jump to start</button>
+          </>}
+          <label class="row between small" style={{ cursor: 'pointer' }}><span>Live pace & fillers</span><span class="switch"><input type="checkbox" checked={s.liveStats} onChange={e => setSettings({ liveStats: (e.target as HTMLInputElement).checked })} /><span /></span></label>
+          {!isScript && <label class="row between small" style={{ cursor: 'pointer' }}><span>Live captions</span><span class="switch"><input type="checkbox" checked={s.liveTranscript} onChange={e => setSettings({ liveTranscript: (e.target as HTMLInputElement).checked })} /><span /></span></label>}
+        </div>
+      )}
 
       <div class="stage-mid">
         {phase === 'asking' && <div class="stack" style={{ alignItems: 'center', textAlign: 'center' }}><div class="spinner" /><p class="muted">Allow microphone access to begin.</p></div>}
@@ -258,6 +284,7 @@ export function Record() {
         {phase === 'countdown' && <div class="countdown num" key={count} aria-live="assertive">{count > 0 ? count : ''}</div>}
         {phase === 'live' && isScript && (
           <Prompter paras={scriptParas} pos={scriptPos} marks={s.pauseMarks} size={s.promptSize} margin={s.promptMargin}
+            onJump={i => setScriptPos(i)}
             autoAdvance={!speechSupported() || (elapsed > 5000 && !(speech.current?.words.length))} onAdvance={() => { if (mic.latest.voiced) setScriptPos(p => Math.min(scriptFlat.length, p + 1)) }} />
         )}
         {phase === 'live' && !isScript && (
@@ -312,9 +339,9 @@ export function Record() {
   )
 }
 
-function Prompter({ paras, pos, marks, size, margin, autoAdvance, onAdvance }: {
+function Prompter({ paras, pos, marks, size, margin, autoAdvance, onAdvance, onJump }: {
   paras: { raw: string; n: string; i: number }[][]; pos: number; marks: boolean; size: number; margin: 'narrow' | 'standard'
-  autoAdvance: boolean; onAdvance: () => void
+  autoAdvance: boolean; onAdvance: () => void; onJump?: (i: number) => void
 }) {
   const box = useRef<HTMLDivElement>(null)
   const inner = useRef<HTMLDivElement>(null)
@@ -340,7 +367,8 @@ function Prompter({ paras, pos, marks, size, margin, autoAdvance, onAdvance }: {
           <p>{p.map(w => {
             const mark = marks && /[.!?]["')\]]?$/.test(w.raw) ? ' ‖' : marks && /[,;:]$/.test(w.raw) ? ' |' : ''
             return <>
-              <span data-i={w.i} class={`pw ${w.i < pos - 1 ? 'read' : w.i === pos - 1 ? 'cur' : ''}`}>{w.raw}</span>
+              <span data-i={w.i} class={`pw ${w.i < pos - 1 ? 'read' : w.i === pos - 1 ? 'cur' : ''}`}
+                style={{ cursor: 'pointer' }} onClick={() => onJump?.(w.i)}>{w.raw}</span>
               {mark && <span class="pmark" aria-hidden="true">{mark}</span>}{' '}
             </>
           })}</p>
