@@ -63,7 +63,7 @@ export function App() {
       <a class="skip" href="#main">Skip to content</a>
       <div class="shell">
         <nav class="nav" aria-label="Main">
-          <a class="brand" href="/"><span class="brand-mark" aria-hidden="true" />Podium</a>
+          <a class="brand" href="/"><img src="/icon.png" alt="" width="24" height="24" style={{ borderRadius: 6, background: '#fff', padding: 1, objectFit: 'contain' }} />Podium</a>
           {nav.map(n => <a class="item" href={n.href} aria-current={n.on ? 'page' : undefined}>{n.icon}<span>{n.label}</span></a>)}
           <div class="spacer" />
           <a class="btn primary cta" href="/practice/topic"><IMic />Practise</a>
